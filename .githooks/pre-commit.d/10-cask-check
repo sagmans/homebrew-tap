@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Casks are checked as staged, so a partial commit cannot pass with content
+# that is only in the working tree.
+set -euo pipefail
+# shellcheck disable=SC1090,SC1091  # path exported by the hook runner
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+
+readonly CHECK_SCRIPT='scripts/check-casks.sh'
+readonly SCRATCH_PREFIX='homebrew-tap-staged'
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")
+cleanup() {
+	case "$scratch" in
+	*/"$SCRATCH_PREFIX".*) rm -rf -- "$scratch" ;;
+	esac
+}
+trap cleanup EXIT
+trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+trap 'exit "$SIGNAL_STATUS_INT"' INT
+trap 'exit "$SIGNAL_STATUS_TERM"' TERM
+tree="$scratch/tree"
+mkdir -- "$tree"
+staged_git checkout-index -a --prefix="$tree/"
+
+# The staged copy of the check runs, so each commit is judged by the check it
+# ships, and a broken or missing check blocks the commit.
+if [ -L "$tree/$CHECK_SCRIPT" ] || [ ! -x "$tree/$CHECK_SCRIPT" ]; then
+	echo "pre-commit: staged $CHECK_SCRIPT must be an executable regular file" >&2
+	exit 1
+fi
+"$tree/$CHECK_SCRIPT" "$tree"

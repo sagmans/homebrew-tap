@@ -1,0 +1,26 @@
+#!/bin/sh
+# The pushed tip is what users install from, so every cask in it is checked
+# once per push. Signature, sign-off, message and secret checks run on every
+# pushed commit in the generic hook.
+set -eu
+# shellcheck disable=SC1090,SC1091  # path exported by .githooks/lib/run-local.sh
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+
+CHECK_SCRIPT='scripts/check-casks.sh'
+
+# pushed_shas validates every ref line and fails closed on bad input; its
+# output is not needed beyond that.
+pushed_shas <"$HOOK_STDIN_FILE" >/dev/null || exit 1
+# Field 2 of each ref line is the local tip; a branch deletion pushes nothing.
+tips=''
+while read -r _lr local_sha _rr _rs; do
+	[ -n "$local_sha" ] || continue
+	is_null_oid "$local_sha" && continue
+	case " $tips " in *" $local_sha "*) continue ;; esac
+	tips="$tips $local_sha"
+done <"$HOOK_STDIN_FILE"
+# for loop, not `| while`: a failure must exit this script (fail closed).
+for sha in $tips; do
+	echo "pre-push: cask checks at pushed tip $(git rev-parse --short "$sha")"
+	at_sha "$sha" "./$CHECK_SCRIPT" || exit 1
+done
