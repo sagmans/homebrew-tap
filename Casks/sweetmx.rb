@@ -4,12 +4,12 @@
 # in the sweetmx repository, not in the tap. The cask token and the bundle ID
 # are filled in from the Makefile values.
 cask "sweetmx" do
-  version "1.1.2"
-  sha256 "337af3895fff47eff0bcff7e19cce7737c09b10503183bb633013ca5ebb08e62"
+  version "1.2.0"
+  sha256 "f681e77c598cf8045f5fdf7abb56332000bc216aca585d8774205624835e2dd1"
 
   url "https://github.com/sagmans/sweetmx/releases/download/v#{version}/SweetMX-v#{version}-macOS.dmg"
   name "SweetMX"
-  desc "Launcher for app search and clipboard history"
+  desc "Launcher for app search, clipboard history, scratchpad, and tiling"
   homepage "https://github.com/sagmans/sweetmx"
 
   livecheck do
@@ -25,8 +25,9 @@ cask "sweetmx" do
   # before its bundle is removed.
   uninstall quit: "com.sagmans.sweetmx"
 
-  # Clips, recent apps, and preferences are user data: they go only when the
-  # user asks with `--zap`, never on a plain uninstall or an upgrade.
+  # Clips, recent apps, scratchpad notes, saved settings, and window manager
+  # config/session files are user data: they go only when the user asks with
+  # `--zap`, never on a plain uninstall or an upgrade.
   zap trash: [
     "~/Library/Application Support/SweetMX",
     "~/Library/Preferences/com.sagmans.sweetmx.plist",
