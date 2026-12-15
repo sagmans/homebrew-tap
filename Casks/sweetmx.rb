@@ -4,8 +4,8 @@
 # in the sweetmx repository, not in the tap. The cask token and the bundle ID
 # are filled in from the Makefile values.
 cask "sweetmx" do
-  version "1.2.4"
-  sha256 "644b479fbde7954aff346b8828f21d33c04fe97b643f4b2259490c307667379c"
+  version "1.2.5"
+  sha256 "47fe76facf15b4be9b54761bcd66689ffaa03e89f1bef1778ef0b5f94a14ea5e"
 
   url "https://github.com/sagmans/sweetmx/releases/download/v#{version}/SweetMX-v#{version}-macOS.dmg"
   name "SweetMX"
