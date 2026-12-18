@@ -25,11 +25,13 @@ All checks must pass before a push. Never bypass them with `--no-verify`. The
 generic files in `.githooks/` and `scripts/setup-hooks` are copies of the dotf
 template (`templates/githooks/`); change them there, not here.
 
-- `pre-commit` and `pre-push` run `scripts/check-casks.sh`: every cask must
-  pin a SHA-256 checksum and pass `brew style`. `pre-commit` checks the
-  staged tree; `pre-push` checks each pushed tip.
-- The checks need `brew` and `timeout` (`brew install coreutils`). A missing
-  tool blocks the hook.
+- `pre-commit` and `pre-push` run `scripts/check-casks.sh` and
+  `scripts/check-shell.sh`: every cask must pin a SHA-256 checksum and pass
+  `brew style`, and repository shell scripts and hook drop-ins must pass
+  `shellcheck` and `shfmt`. `pre-commit` checks the staged tree; `pre-push`
+  checks each pushed tip.
+- The checks need `brew`, `shellcheck`, and `shfmt`. A missing tool blocks the
+  hook.
 - `brew audit` reads a cask only from an installed tap, so it cannot run on a
   commit that is not pushed. Run it after a publish:
   `brew audit --cask --strict sagmans/tap/<cask>`.

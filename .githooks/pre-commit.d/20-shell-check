@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Check staged repository shell scripts and hook drop-ins against the commit
+# index so unformatted or broken scripts cannot enter history.
+set -euo pipefail
+# shellcheck disable=SC1090,SC1091  # path exported by the hook runner
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+
+readonly CHECK_SHELL_SCRIPT='scripts/check-shell.sh'
+readonly SETUP_HOOKS_SCRIPT='scripts/setup-hooks'
+readonly CHECK_CASKS_SCRIPT='scripts/check-casks.sh'
+readonly HELPERS_REL='.githooks/lib/helpers.sh'
+readonly SCRATCH_PREFIX='homebrew-tap-shell-staged'
+readonly SHELL_CHECK_TIMEOUT_SECONDS=120
+readonly REGULAR_MODES=' 100644 100755 '
+readonly OWNER_DCO_NAME='90-owner-dco'
+
+is_shell_target() {
+	case "$1" in
+	.githooks/*.d/*)
+		case "${1##*/}" in
+		.* | "$OWNER_DCO_NAME") return 1 ;;
+		*) return 0 ;;
+		esac
+		;;
+	"$SETUP_HOOKS_SCRIPT" | scripts/*.sh) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")
+# shellcheck disable=SC2329  # invoked by trap
+cleanup() {
+	case "$scratch" in
+	*/"$SCRATCH_PREFIX".*) rm -rf -- "$scratch" ;;
+	esac
+}
+trap cleanup EXIT
+trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+trap 'exit "$SIGNAL_STATUS_INT"' INT
+trap 'exit "$SIGNAL_STATUS_TERM"' TERM
+
+control_changed=0
+if ! staged_git diff --cached --quiet --no-ext-diff -- "$CHECK_SHELL_SCRIPT" "$HELPERS_REL"; then
+	control_changed=1
+fi
+
+staged_shell=()
+raw_diff="$scratch/raw-diff"
+staged_git diff --cached --raw -z --no-renames --diff-filter=ACMR >"$raw_diff"
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+	read -r _ mode _ <<<"$meta"
+	if is_shell_target "$path"; then
+		case "$REGULAR_MODES" in
+		*" $mode "*) staged_shell+=("$path") ;;
+		*)
+			echo "pre-commit: staged $path must be a regular file (mode $mode rejected)" >&2
+			exit 1
+			;;
+		esac
+	fi
+done <"$raw_diff"
+
+[ "${#staged_shell[@]}" -gt 0 ] || [ "$control_changed" -eq 1 ] || exit 0
+
+# Verify control scripts and all index shell targets are regular files before checkout.
+regular_list="$scratch/regular-files"
+all_shell=()
+raw_index="$scratch/raw-index"
+staged_git ls-files --stage -z >"$raw_index"
+: >"$regular_list"
+while IFS= read -r -d '' entry; do
+	mode="${entry%% *}"
+	path="${entry#*$'\t'}"
+	if is_shell_target "$path" || [ "$path" = "$HELPERS_REL" ]; then
+		case "$REGULAR_MODES" in
+		*" $mode "*) ;;
+		*)
+			echo "pre-commit: $path must be a regular file (mode $mode rejected)" >&2
+			exit 1
+			;;
+		esac
+		is_shell_target "$path" && all_shell+=("$path")
+	fi
+	case "$REGULAR_MODES" in
+	*" $mode "*) printf '%s\0' "$path" >>"$regular_list" ;;
+	esac
+done <"$raw_index"
+
+tree="$scratch/tree"
+mkdir -- "$tree"
+staged_git checkout-index -f -z --stdin --prefix="$tree/" <"$regular_list"
+
+for required in "$CHECK_SHELL_SCRIPT" "$CHECK_CASKS_SCRIPT" "$SETUP_HOOKS_SCRIPT"; do
+	if [ -L "$tree/$required" ] || [ ! -x "$tree/$required" ]; then
+		echo "pre-commit: staged $required must be an executable regular file" >&2
+		exit 1
+	fi
+done
+
+if [ "$control_changed" -eq 1 ]; then
+	targets=(${all_shell[@]+"${all_shell[@]}"})
+else
+	targets=(${staged_shell[@]+"${staged_shell[@]}"})
+fi
+[ "${#targets[@]}" -gt 0 ] || exit 0
+
+(
+	cd -- "$tree"
+	run_step 'staged shell check' "$SHELL_CHECK_TIMEOUT_SECONDS" bash "./$CHECK_SHELL_SCRIPT" "${targets[@]}"
+)

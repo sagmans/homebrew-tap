@@ -17,11 +17,11 @@ readonly UNPINNED_PATTERN='sha256[[:space:]]+:no_check'
 readonly PINNED_PATTERN='^[[:space:]]*sha256[[:space:]]+"[0-9a-f]{64}"'
 # `brew style` installs its own tools on the first run; later runs take seconds.
 readonly STYLE_TIMEOUT_SECONDS=600
-readonly STYLE_KILL_AFTER_SECONDS=10
+readonly SCRATCH_PREFIX='check-casks-style'
 
-# Holds the cask paths, so a failed listing stops the check and is not read
-# as "no casks".
+# Holds temporary files so a failed listing stops the check and cleanup stays local.
 list=''
+style_dir=''
 
 fail() {
 	echo "check-casks: ERROR: $1" >&2
@@ -32,21 +32,49 @@ cleanup() {
 	if [ -n "$list" ] && [ -f "$list" ]; then
 		rm -f -- "$list"
 	fi
+	case "$style_dir" in
+	*/"$SCRATCH_PREFIX".*) rm -rf -- "$style_dir" ;;
+	esac
+}
+
+load_helpers() {
+	local tree="$1" helper
+	if command -v run_with_timeout >/dev/null 2>&1; then
+		return 0
+	fi
+	for helper in "$tree/.githooks/lib/helpers.sh" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.githooks/lib/helpers.sh"; do
+		if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+			# shellcheck source-path=SCRIPTDIR source=../.githooks/lib/helpers.sh
+			. "$helper"
+			return 0
+		fi
+	done
+	fail "hook helpers not found for timeout guard"
+}
+
+run_brew_style() {
+	HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 \
+		brew style "$@"
 }
 
 main() {
-	local tree="${1:-.}" cask unchecked
-	local casks=()
-	[ -d "$tree" ] || fail "tree not found: $tree"
+	local tree="${1:-.}" cask rel dest unchecked rc=0
+	local casks=() staged_casks=()
+	[ -d "$tree" ] && [ ! -L "$tree" ] || fail "tree not found or symlinked: $tree"
+	tree="$(cd -- "$tree" && pwd -P)"
 	command -v brew >/dev/null || fail "brew not found; install Homebrew to check casks"
-	command -v timeout >/dev/null || fail "timeout not found; run 'brew install coreutils'"
+	load_helpers "$tree"
 	list="$(mktemp)"
+	style_dir="$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")"
 	trap cleanup EXIT
 
-	if [ ! -d "$tree/$CASK_DIR" ]; then
+	if [ ! -e "$tree/$CASK_DIR" ]; then
 		echo "check-casks: no casks in $tree/$CASK_DIR"
 		return 0
 	fi
+	[ -d "$tree/$CASK_DIR" ] && [ ! -L "$tree/$CASK_DIR" ] ||
+		fail "$CASK_DIR must be a regular directory: $tree/$CASK_DIR"
+
 	# Homebrew follows a link in Casks/, but the checks below read regular
 	# files only, so a link would reach users with no check.
 	unchecked="$(find "$tree/$CASK_DIR" ! -type f ! -type d)" ||
@@ -66,14 +94,19 @@ main() {
 		if grep -Eq "$UNPINNED_PATTERN" "$cask" || ! grep -Eq "$PINNED_PATTERN" "$cask"; then
 			fail "cask has no pinned SHA-256 checksum: $cask"
 		fi
+		# Copy casks into a dot-free temp tree so RuboCop's Casks/** exclude matches
+		# even when the clone sits under .clones/ or .worktrees/.
+		rel="${cask#"$tree/"}"
+		dest="$style_dir/$rel"
+		mkdir -p -- "$(dirname -- "$dest")"
+		cp -- "$cask" "$dest"
+		staged_casks+=("$dest")
 	done
 
-	# Fixed settings, so the result does not depend on the maintainer's shell.
-	# --foreground lets Ctrl-C stop the style run with the commit or the push.
-	HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1 \
-		timeout --foreground -k "$STYLE_KILL_AFTER_SECONDS" "$STYLE_TIMEOUT_SECONDS" \
-		brew style "${casks[@]}" ||
-		fail "brew style found offenses or did not finish in ${STYLE_TIMEOUT_SECONDS}s"
+	run_with_timeout "$STYLE_TIMEOUT_SECONDS" run_brew_style "${staged_casks[@]}" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "brew style found offenses or did not finish in ${STYLE_TIMEOUT_SECONDS}s (exit $rc)"
+	fi
 	echo "check-casks: ${#casks[@]} cask(s) OK"
 }
 

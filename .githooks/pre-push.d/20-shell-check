@@ -1,0 +1,23 @@
+#!/bin/sh
+# Validate tracked shell scripts and hook drop-ins at each pushed tip so
+# commits authored without hooks cannot land broken or unformatted scripts.
+set -eu
+# shellcheck disable=SC1090,SC1091  # path exported by .githooks/lib/run-local.sh
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+
+readonly CHECK_SHELL_SCRIPT='scripts/check-shell.sh'
+readonly SHELL_CHECK_TIMEOUT_SECONDS=120
+
+pushed_shas <"$HOOK_STDIN_FILE" >/dev/null || exit 1
+tips=''
+while read -r _lr local_sha _rr _rs; do
+	[ -n "$local_sha" ] || continue
+	is_null_oid "$local_sha" && continue
+	case " $tips " in *" $local_sha "*) continue ;; esac
+	tips="$tips $local_sha"
+done <"$HOOK_STDIN_FILE"
+
+for sha in $tips; do
+	echo "pre-push: shell checks at pushed tip $(git rev-parse --short "$sha")"
+	at_sha "$sha" run_step 'shell checks' "$SHELL_CHECK_TIMEOUT_SECONDS" "./$CHECK_SHELL_SCRIPT" || exit 1
+done

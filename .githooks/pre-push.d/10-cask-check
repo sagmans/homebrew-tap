@@ -6,7 +6,9 @@ set -eu
 # shellcheck disable=SC1090,SC1091  # path exported by .githooks/lib/run-local.sh
 . "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
 
-CHECK_SCRIPT='scripts/check-casks.sh'
+readonly CHECK_SCRIPT='scripts/check-casks.sh'
+# Slightly above the script's 600s brew style budget so the outer guard catches hangs.
+readonly CASK_CHECK_TIMEOUT_SECONDS=660
 
 # pushed_shas validates every ref line and fails closed on bad input; its
 # output is not needed beyond that.
@@ -22,5 +24,5 @@ done <"$HOOK_STDIN_FILE"
 # for loop, not `| while`: a failure must exit this script (fail closed).
 for sha in $tips; do
 	echo "pre-push: cask checks at pushed tip $(git rev-parse --short "$sha")"
-	at_sha "$sha" "./$CHECK_SCRIPT" || exit 1
+	at_sha "$sha" run_step 'cask checks' "$CASK_CHECK_TIMEOUT_SECONDS" "./$CHECK_SCRIPT" || exit 1
 done
