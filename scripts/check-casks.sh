@@ -67,6 +67,9 @@ main() {
 	list="$(mktemp)"
 	style_dir="$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")"
 	trap cleanup EXIT
+	trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+	trap 'exit "$SIGNAL_STATUS_INT"' INT
+	trap 'exit "$SIGNAL_STATUS_TERM"' TERM
 
 	if [ ! -e "$tree/$CASK_DIR" ]; then
 		echo "check-casks: no casks in $tree/$CASK_DIR"
