@@ -57,23 +57,11 @@ run_brew_style() {
 		brew style "$@"
 }
 
-main() {
-	local tree="${1:-.}" cask rel dest unchecked rc=0
-	local casks=() staged_casks=()
-	[ -d "$tree" ] && [ ! -L "$tree" ] || fail "tree not found or symlinked: $tree"
-	tree="$(cd -- "$tree" && pwd -P)"
-	command -v brew >/dev/null || fail "brew not found; install Homebrew to check casks"
-	load_helpers "$tree"
-	list="$(mktemp)"
-	style_dir="$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")"
-	trap cleanup EXIT
-	trap 'exit "$SIGNAL_STATUS_HUP"' HUP
-	trap 'exit "$SIGNAL_STATUS_INT"' INT
-	trap 'exit "$SIGNAL_STATUS_TERM"' TERM
-
+collect_casks() {
+	local tree="$1" unchecked cask
 	if [ ! -e "$tree/$CASK_DIR" ]; then
 		echo "check-casks: no casks in $tree/$CASK_DIR"
-		return 0
+		return 1
 	fi
 	[ -d "$tree/$CASK_DIR" ] && [ ! -L "$tree/$CASK_DIR" ] ||
 		fail "$CASK_DIR must be a regular directory: $tree/$CASK_DIR"
@@ -90,9 +78,12 @@ main() {
 	done <"$list"
 	if [ "${#casks[@]}" -eq 0 ]; then
 		echo "check-casks: no casks in $tree/$CASK_DIR"
-		return 0
+		return 1
 	fi
+}
 
+stage_verified_casks() {
+	local tree="$1" cask rel dest
 	for cask in "${casks[@]}"; do
 		if grep -Eq "$UNPINNED_PATTERN" "$cask" || ! grep -Eq "$PINNED_PATTERN" "$cask"; then
 			fail "cask has no pinned SHA-256 checksum: $cask"
@@ -105,6 +96,24 @@ main() {
 		cp -- "$cask" "$dest"
 		staged_casks+=("$dest")
 	done
+}
+
+main() {
+	local tree="${1:-.}" rc=0
+	local casks=() staged_casks=()
+	[ -d "$tree" ] && [ ! -L "$tree" ] || fail "tree not found or symlinked: $tree"
+	tree="$(cd -- "$tree" && pwd -P)"
+	command -v brew >/dev/null || fail "brew not found; install Homebrew to check casks"
+	load_helpers "$tree"
+	list="$(mktemp)"
+	style_dir="$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")"
+	trap cleanup EXIT
+	trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+	trap 'exit "$SIGNAL_STATUS_INT"' INT
+	trap 'exit "$SIGNAL_STATUS_TERM"' TERM
+
+	collect_casks "$tree" || return 0
+	stage_verified_casks "$tree"
 
 	run_with_timeout "$STYLE_TIMEOUT_SECONDS" run_brew_style "${staged_casks[@]}" || rc=$?
 	if [ "$rc" -ne 0 ]; then
